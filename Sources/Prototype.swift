@@ -19,7 +19,7 @@ struct PrototypeRoot:View {
     let panel=NSOpenPanel()
     panel.allowsMultipleSelection=true
     panel.canChooseDirectories=false
-    panel.message=db.state.modelPermission ? "原件保留在本机。DeepSeek 会接收允许分析的文件名和内容片段。" : "原件留在原处，只把副本保存到本机。"
+    panel.message=db.state.modelPermission ? L("原件保留在本机。DeepSeek 会接收允许分析的文件名和内容片段。","Originals stay in place. DeepSeek receives file names and excerpts you allow.") : L("原件留在原处，只把副本保存到本机。","Originals stay in place. Copies are saved on this Mac.")
     panel.allowedContentTypes=["pdf","doc","docx","txt","md","markdown","rtf","webloc","url"].compactMap{UTType(filenameExtension:$0)}
     panel.begin{result in
      guard result == .OK else{return}
@@ -62,19 +62,20 @@ struct PrototypeWeb:NSViewRepresentable {
   let db:LibraryStore;let action:(String,String)->Void
   weak var view:WKWebView?
   var shelfKey:ShelfRanking?
+  var localEnglish = AppLanguage.current.english
   var localResults=[String:(String,String)]()
   // Offline labels are only for the shelf. They never enter memory, reading records or model input.
   func localReason(_ m:Material)->String {
    guard m.assessment==nil,!m.original.isEmpty,!["artifact","archive"].contains(m.origin ?? "") else{return ""}
-   if m.kind=="link" {return m.locator?.contains("OpenAlex")==true ? "已按公开论文编号核对题目。":""}
+   if m.kind=="link" {return m.locator?.contains("OpenAlex")==true ? L("已按公开论文编号核对题目。","Title verified using a public paper identifier."):""}
    guard m.file != nil else{return ""}
    if let cached=localResults[m.id],cached.0 == m.original.prefix(40) {return cached.1}
    let sample=String(m.original.prefix(8000))
    let reason:String
    if m.kind=="paper" && (m.work != nil || sample.range(of:#"(?i)\b(?:abstract|references|introduction|proceedings|journal)\b|摘要|参考文献"#,options:.regularExpression) != nil) {
-    reason="本机从正文或论文编号识别，作为研究参考。"
+    reason=L("本机从正文或论文编号识别，作为研究参考。","Identified locally from the text or a paper identifier.")
    } else if m.kind=="note" && sample.range(of:#"(?i)研究笔记|研究问题|研究方法|研究主题|研究方向|读书笔记|文献综述|文献笔记|实验设计|实验方案|对照实验|研究假设|阅读笔记|研究计划|研究记录|研究思路|研究假说|研究结果|研究项目|研究目标|研究结论|研究进展|研究动机|(?:比较|对照|评估|验证|分析).{0,60}(?:准确率|效果|差异|性能|模型|实验|指标|稳定性|方法|偏差|误差|算法|检索)|(?:研究|实验|论文|模型|课题|检索|方法).{0,20}(?:补记|观察|复盘|记录|笔记|假设|比较)|research (?:notes|question|hypothesis)|experimental design"#,options:.regularExpression) != nil {
-    reason="本机识别到研究问题或方法记录。作为参考资料保留，不推断作者和立场。"
+    reason=L("本机识别到研究问题或方法记录。作为参考资料保留，不推断作者和立场。","Research question or method detected locally. Kept as a reference without assuming authorship.")
    } else {reason=""}
    localResults[m.id]=(String(m.original.prefix(40)),reason)
    return reason
@@ -101,6 +102,10 @@ struct PrototypeWeb:NSViewRepresentable {
   func publish(){
    guard ready,let view else{return}
    let enc=JSONEncoder()
+   if localEnglish != db.language.english {
+    localResults.removeAll()
+    localEnglish = db.language.english
+   }
    var display=db.state
    let shortIDs=Set(display.cards.flatMap(\.sources))
    let longIDs=Set(display.durable.filter{$0.status=="active"}.flatMap(\.sources))
@@ -152,7 +157,7 @@ struct PrototypeWeb:NSViewRepresentable {
    guard let data=try? enc.encode(display),let state=try? JSONSerialization.jsonObject(with:data) else{return}
    refreshShelf()
    var packet:[String:Any]=[
-    "shelfPicks":picks,"matching":shelfTask != nil,"usage":DeepSeekMeter.snapshot(),"leadIDs":db.leadingQuestions(db.space).map(\.id),
+    "english":db.language.english,"shelfPicks":picks,"matching":shelfTask != nil,"usage":DeepSeekMeter.snapshot(),"leadIDs":db.leadingQuestions(db.space).map(\.id),
     "visibleIDs":visible,"selection":picks.compactMap{$0["id"]},"local":local,"scans":summaries,"pending":pending.count,
     "library":state,"space":db.space,"researchSpace":db.researchSpace,"loadFailed":db.loadFailed,"saveFailed":db.saveFailed,
     "busy":!db.acceptingInput,"phase":db.folderBusy ? db.folderPhase:db.phase,"folderBusy":db.folderBusy,"analyzing":db.analyzing,
@@ -197,7 +202,7 @@ struct PrototypeWeb:NSViewRepresentable {
    let id=value["id"] as? String ?? "",text=value["text"] as? String ?? ""
    if cmd=="ready" {ready=true;publish();return}
    if cmd=="revealLibrary" {NSWorkspace.shared.open(db.root);return}
-   if cmd=="retrySave",!db.loadFailed {db.save();db.notice=db.saveFailed ? "":"本次更改已保存。";publish();return}
+   if cmd=="retrySave",!db.loadFailed {db.save();db.notice=db.saveFailed ? "":L("本次更改已保存。","Changes saved.");publish();return}
    let requestID=value["requestID"] as? String ?? ""
    guard !db.loadFailed,!db.saveFailed else{publish();releaseRequest(requestID);return}
    if ["send","discover","expand","contrast","explain","retrySearch","retryAnalysis","retryLink","downloadPaper","declinePaper","feedback","saveWeight","space","deactivate"].contains(cmd),!db.acceptingInput {
@@ -207,14 +212,14 @@ struct PrototypeWeb:NSViewRepresentable {
    case "send":
     guard !clean(text).isEmpty else{releaseRequest(requestID);return}
     db.pendingMessageID=id
-    runInteraction(requestID,"正在看你的问题"){
+    runInteraction(requestID,L("正在看你的问题","Reading your question")){
      await self.db.converse(text)
      if self.db.notice==LibraryStore.chatKeyMessage {self.action("settings","")}
     }
-   case "retryAnalysis":runInteraction(requestID,"正在重新归类"){await self.db.analyzeLibrary()}
-   case "retryLink":if let link=db.lastLinkFailure {runInteraction(requestID,"正在核对论文题目"){await self.db.resolveLink(link)}}else{releaseRequest(requestID)}
+   case "retryAnalysis":runInteraction(requestID,L("正在重新归类","Reviewing files")){await self.db.analyzeLibrary()}
+   case "retryLink":if let link=db.lastLinkFailure {runInteraction(requestID,L("正在核对论文题目","Checking the paper title")){await self.db.resolveLink(link)}}else{releaseRequest(requestID)}
    case "retrySearch":
-    if let r=db.searchRetry {runInteraction(requestID,"正在重新查找论文"){await self.db.search(query:r.query,intent:r.intent,required:r.required,alpha:r.alpha,extras:r.extras,workspace:r.space,expanding:r.expanding)}}else{releaseRequest(requestID)}
+    if let r=db.searchRetry {runInteraction(requestID,L("正在重新查找论文","Searching again")){await self.db.search(query:r.query,intent:r.intent,required:r.required,alpha:r.alpha,extras:r.extras,workspace:r.space,expanding:r.expanding)}}else{releaseRequest(requestID)}
    case "whyPaper":
     guard db.currentRun?.id==value["runID"] as? String,db.currentRun?.pick?.id==id else{return}
     guard db.hasChatKey else{action("settings","");return}
@@ -222,18 +227,18 @@ struct PrototypeWeb:NSViewRepresentable {
    case "explain","contrast":
     guard !db.busy,db.currentRun?.pick != nil else{releaseRequest(requestID);return}
     guard db.hasChatKey else{db.notice=LibraryStore.chatKeyMessage;releaseRequest(requestID);publish();action("settings","");return}
-    let prompt=cmd=="explain" ? "用一个具体例子解释这篇的核心机制，比较它与常规方法的区别。":"结合能核对的文件夹论文，解释这篇的新增贡献和仍未解决的问题。资料不足时直接说明。"
-    runInteraction(requestID,"正在核对原文"){await self.db.converse(prompt)}
-   case "discover":runInteraction(requestID,"正在找论文"){await self.db.findAnother()}
+    let prompt=cmd=="explain" ? L("用一个具体例子解释这篇的核心机制，比较它与常规方法的区别。","Use a concrete example to explain how this paper’s approach works and how it differs from the usual method."):L("结合能核对的文件夹论文，解释这篇的新增贡献和仍未解决的问题。资料不足时直接说明。","Compare this paper with verifiable papers from my folders. What does it add and what remains open? Say if the evidence is insufficient.")
+    runInteraction(requestID,L("正在核对原文","Checking the source")){await self.db.converse(prompt)}
+   case "discover":runInteraction(requestID,L("正在找论文","Looking for papers")){await self.db.findAnother()}
    case "link":
     let count=db.state.materials.count
-    do{if let m=try db.addLink(text){db.receive(m);if db.state.materials.count==count {db.notice="这个链接已保存，没有重复添加。"}}}
-    catch{db.notice="链接没能保存。请用完整的 http 或 https 地址重试。"}
+    do{if let m=try db.addLink(text){db.receive(m);if db.state.materials.count==count {db.notice=L("这个链接已保存，没有重复添加。","That link is already saved.")}}}
+    catch{db.notice=L("链接没能保存。请用完整的 http 或 https 地址重试。","Could not save this link. Use a complete http or https URL.")}
    case "file":
     if let name=value["name"] as? String,!["",".",".."].contains(name),let encoded=value["base64"] as? String,encoded.count<140000000,let bytes=Data(base64Encoded:encoded){
      do{let folder=db.root.appendingPathComponent("ImportStaging").appendingPathComponent(UUID().uuidString);try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true);defer{try? FileManager.default.removeItem(at:folder)}
       let url=folder.appendingPathComponent(URL(fileURLWithPath:name).lastPathComponent);try bytes.write(to:url,options:.atomic)
-      if let m=try db.importFile(url){db.receive(m);db.scheduleAnalysis()}else{db.notice="这份文件已经收过，没有重复添加。"}
+      if let m=try db.importFile(url){db.receive(m);db.scheduleAnalysis()}else{db.notice=L("这份文件已经收过，没有重复添加。","That file is already in your library.")}
      }catch{db.importFailure(error)}
     }
    case "deselectFolder":db.deselectFolder(id)
@@ -248,9 +253,9 @@ struct PrototypeWeb:NSViewRepresentable {
     guard let run=db.currentRun,run.id==value["runID"] as? String,let c=run.pick,c.id==id else{releaseRequest(requestID);return}
     if cmd=="declinePaper" {db.deferPaper(c);publish();return}
     guard let folder=value["folderID"] as? String,!folder.isEmpty else{releaseRequest(requestID);return}
-    runInteraction(requestID,"正在核验并保存 PDF"){await self.db.downloadPaper(c,runID:run.id,folderID:folder)}
+    runInteraction(requestID,L("正在核验并保存 PDF","Checking and saving the PDF")){await self.db.downloadPaper(c,runID:run.id,folderID:folder)}
    case "feedback":db.feedback(id)
-   case "expand":runInteraction(requestID,"正在整理相邻问题"){await self.db.expandSearch()}
+   case "expand":runInteraction(requestID,L("正在整理相邻问题","Looking for related questions")){await self.db.expandSearch()}
    case "saveWeight":db.saveWeight()
    case "inspectPDF":
     if let paper=db.currentRun?.papers.first(where:{$0.id==id}),let file=paper.cachedFile {
@@ -258,7 +263,7 @@ struct PrototypeWeb:NSViewRepresentable {
      if let number=value["page"] as? Int,number>0,let doc=PDFDocument(url:url),let page=doc.page(at:number-1) {
       let pdf=PDFView(frame:NSRect(x:0,y:0,width:840,height:760))
       let panel=NSWindow(contentRect:pdf.bounds,styleMask:[.titled,.closable,.resizable,.miniaturizable],backing:.buffered,defer:false)
-      panel.title=paper.title+" · PDF 第 "+String(number)+" 页"
+      panel.title=paper.title+L(" · PDF 第 "," · PDF page ")+String(number)+L(" 页","")
       panel.contentView=pdf;pdf.document=doc;pdf.autoScales=true
       panel.center();panel.makeKeyAndOrderFront(nil);pdf.go(to:page)
      } else {NSWorkspace.shared.open(url)}
@@ -266,7 +271,7 @@ struct PrototypeWeb:NSViewRepresentable {
    case "proactive":db.state.proactive=value["enabled"] as? Bool ?? false;db.configureProactive()
    case "open":if let c=db.currentRun?.papers.first(where:{$0.id==id}){openURL(c.url)}
    case "deactivate":
-    db.currentRun=nil;db.notice="已停用这条记忆，原始材料仍然保留。"
+    db.currentRun=nil;db.notice=L("已停用这条记忆，原始材料仍然保留。","Memory disabled. Source materials are unchanged.")
     if let i=db.state.durable.firstIndex(where:{$0.id==id && $0.space==db.space}){db.state.durable[i].status="inactive";db.changed(db.space)}else{
     if let card=db.state.cards.first(where:{$0.id==id && $0.space==db.space}),
        let i=db.state.folderAssertions?.firstIndex(where:{$0.id==card.folderAssertionID}){db.state.folderAssertions?[i].status="disabled";if let aid=card.folderAssertionID{db.forgetObservation([aid])}}
@@ -303,8 +308,8 @@ struct PrototypeWeb:NSViewRepresentable {
 }
 
 @MainActor func presentFolderPicker(_ db:LibraryStore){
- let panel=NSOpenPanel();panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.allowsMultipleSelection=true;panel.title="选文件夹";panel.prompt="开始整理"
- panel.message=db.state.modelPermission ? "只扫描所选目录，不改动源文件。已启用 DeepSeek，允许分析的资料会发送文件名和正文片段。" : "只扫描所选目录，原文件留在原处。不会把整目录当成你的笔记。"
+ let panel=NSOpenPanel();panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.allowsMultipleSelection=true;panel.title=L("选文件夹","Choose research folders");panel.prompt=L("开始整理","Scan")
+ panel.message=db.state.modelPermission ? L("只扫描所选目录，不改动源文件。已启用 DeepSeek，允许分析的资料会发送文件名和正文片段。","Only selected folders are scanned. Your files stay in place. DeepSeek receives file names and excerpts you allow.") : L("只扫描所选目录，原文件留在原处。不会把整目录当成你的笔记。","Only selected folders are scanned. Files stay in place. Folder contents are not assumed to be your own notes.")
  panel.begin{result in guard result == .OK else{return};db.selectFoldersAndStart(panel.urls)}
 }
 struct FolderDiagnosticsView:View {
@@ -317,6 +322,7 @@ struct FolderDiagnosticsView:View {
 
 // A read-only shelf projection. Its eight-item limit is never applied to search or to stored memory.
 struct ShelfRanking:Equatable,Sendable {
+ let english = AppLanguage.current.english
  struct Question:Equatable,Sendable {
   var topic:String,body:String,kind:String
   var sources:[String]
@@ -334,10 +340,10 @@ struct ShelfRanking:Equatable,Sendable {
   let lead=Set(db.leadingQuestions(s).map(\.id))
   var q=[Question]()
   for c in db.orderedJudgments(s) {
-   q.append(Question(topic:c.topic,body:String(c.body.prefix(260)),kind:"近期问题",sources:c.sources,lead:lead.contains(c.id)))
+   q.append(Question(topic:c.topic,body:String(c.body.prefix(260)),kind:L("近期问题","Recent question"),sources:c.sources,lead:lead.contains(c.id)))
   }
   for c in db.state.durable.filter({$0.space==s && $0.status=="active"}).sorted(by:{$0.updated>$1.updated}) {
-   q.append(Question(topic:c.topic,body:String(c.body.prefix(260)),kind:"长期方向",sources:c.sources,lead:false))
+   q.append(Question(topic:c.topic,body:String(c.body.prefix(260)),kind:L("长期方向","Long-term interest"),sources:c.sources,lead:false))
   }
   questions=q
   var p=[Paper]()
@@ -369,12 +375,12 @@ struct ShelfRanking:Equatable,Sendable {
     let score=similarity+(linked ? 0.035:0)+(q.lead ? 0.025:0)
     if score>best {
      best=score
-     why=["kind":q.kind,"topic":q.topic,"basis":direct ? "记忆原文":linked ? "笔记提及":"主题相关"]
+     why=["kind":q.kind,"topic":q.topic,"basis":direct ? L("记忆原文","Memory source"):linked ? L("笔记提及","Mentioned in notes"):L("主题相关","Related topic")]
     }
    }
    if questions.isEmpty {
     best=p.read ? 1:0
-    why=["kind":"方向参考","topic":"","basis":"同一研究方向"]
+    why=["kind":L("方向参考","Related area"),"topic":"","basis":L("同一研究方向","Same research area")]
    }
    guard best.isFinite else{continue}
    why["id"]=p.id
@@ -396,7 +402,7 @@ struct ShelfRanking:Equatable,Sendable {
   var added=[Material](),duplicates=0,failed=0
   let originals=root.appendingPathComponent("Originals")
   for (i,url) in urls.enumerated() {
-   notice="正在读取文件 \(i+1) / \(urls.count)"
+   notice=L("正在读取文件 \(i+1) / \(urls.count)","Reading file \(i+1) of \(urls.count)")
    let known=knownFileDigests
    do {
     let prepared=try await Task.detached(priority:.userInitiated){try MaterialLoader.prepare(url,originals:originals,known:known)}.value

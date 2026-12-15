@@ -207,7 +207,7 @@ enum PersonalNotes {
     state.folderScans![n].stage="cancelled"
    }
   }
-  folderActivity="";notice="已取消选中，已导入的资料和记忆仍保留。"
+  folderActivity="";notice=L("已取消选中，已导入的资料和记忆仍保留。","Folder deselected. Existing materials and memories are still available.")
   save();startQueuedFolder()
  }
  func restoreSelection(_ i:Int,_ url:URL) {
@@ -238,14 +238,14 @@ enum PersonalNotes {
   startFolder(next.sourceID)
  }
  func startFolder(_ sourceID:String,resume:Bool=false) {
-  guard folderTask==nil else{notice="我先看完正在整理的这批资料，再接着处理。";return}
+  guard folderTask==nil else{notice=L("我先看完正在整理的这批资料，再接着处理。","Finish the current batch before starting another.");return}
   prepareFolderDefaults()
   guard let source=state.folders?.first(where:{$0.id==sourceID && $0.deselected != true}) else{return}
   if state.folderScans==nil{state.folderScans=[]}
   let scanID:String
   if let latest=state.folderScans?.last(where:{$0.sourceID==sourceID}),!["complete","cancelled"].contains(latest.stage){scanID=latest.id}
   else{let scan=FolderScan(sourceID:sourceID);state.folderScans?.append(scan);scanID=scan.id}
-  searchFailure="";searchRetry=nil;scanningFolderID=sourceID;folderBusy=true;folderPhase="我开始看看「"+source.name+"」里的资料，源文件留在原处。";folderActivity="";notice="";save()
+  searchFailure="";searchRetry=nil;scanningFolderID=sourceID;folderBusy=true;folderPhase=L("我开始看看「","Scanning “")+source.name+L("」里的资料，源文件留在原处。","”. Your files stay in place.");folderActivity="";notice="";save()
   folderTask=Task{[weak self] in guard let self else{return};await self.runFolder(source,scanID:scanID);self.scanningFolderID=nil;self.folderBusy=false;self.folderPhase="";self.folderTask=nil;self.startQueuedFolder();if self.folderTask==nil && !Task.isCancelled{self.scheduleAnalysis()}}
  }
  func pauseFolder(){
@@ -269,7 +269,7 @@ enum PersonalNotes {
     do{listing=try await Task.detached(priority:.utility){try FolderWalker.list(root:url,relative:relative,offset:offset)}.value}
     catch{if relative.isEmpty{throw error};mutateScan(scanID){$0.omitted["目录不可读",default:0] += 1;$0.directories.removeFirst();$0.detail=error.localizedDescription};continue}
     mutateScan(scanID){s in s.examined += listing.seen;s.items += listing.items;s.directories += listing.dirs;for (key,n) in listing.omitted{s.omitted[key,default:0] += n};if listing.done{s.directories.removeFirst();s.offsets.removeValue(forKey:relative)}else{s.offsets[relative]=listing.next}}
-    folderPhase="已经看过 \(scan().examined) 个文件和目录，还在找研究资料。";await Task.yield()
+    folderPhase=L("已经看过 \(scan().examined) 个文件和目录，还在找研究资料。","Checked \(scan().examined) files and folders. Still looking for research materials.");await Task.yield()
    }
    if scan().stage=="enumerating" {
     mutateScan(scanID){s in s.items.sort{let a=$0.modified ?? .distantPast,b=$1.modified ?? .distantPast;return a==b ? $0.relative<$1.relative:a<b};s.stage="reading"}
@@ -283,7 +283,7 @@ enum PersonalNotes {
      try Task.checkCancellation()
      let item=scan().items[index]
      if ["imported","duplicate","failed","not_selected"].contains(item.status){mutateScan(scanID){$0.cursor=index+1};continue}
-     folderPhase="我在读第 \(index+1) 份资料，一共 \(scan().items.count) 份。"
+     folderPhase=L("我在读第 \(index+1) 份资料，一共 \(scan().items.count) 份。","Reading document \(index+1) of \(scan().items.count)")
      do{
       let materialID:String
       if let id=item.materialID{materialID=id}
@@ -349,8 +349,18 @@ enum PersonalNotes {
     }
     else if let long=state.durable.first(where:{long in long.sources.contains{sourceID in materials.contains{$0.id==sourceID}}}){message=long.status=="inactive" ? "我看到了你撤回「"+long.topic+"」这个持续方向的原话。研究记忆已按这次纠正更新，原件仍然留着。":"你明确提到了「"+long.topic+"」这个持续方向。我保留了原话和独立出处，放在研究记忆里供你核对。"}
     else{let themes=Set(materials.filter{$0.read || $0.authorConfirmed==true}.compactMap{m in state.spaces.first{$0.id==m.space && $0.id != "inbox"}?.name}).sorted();message=themes.isEmpty ? "资料收好了，有些线索还不够清楚，我先放在待归类。没有把论文或作者不明的文字当成你的判断。":"这些资料里有「"+themes.joined(separator:"」和「")+"」的线索。我会用这些主题寻找值得借鉴的方法。"}
-    if !source.externalConsent || completed.externalCalls==0{message! += "\n\n这次只在本机整理，笔记没有外发。"}
-    else if completed.detail.contains("模型"){message! += "\n\n聊天服务这次没接上，我先按本机能核对的原话整理了。"}
+    if AppLanguage.current.english {
+     if let card=newCards.sorted(by:Card.recent).first {
+      message="Your notes point to “"+card.topic+"”.\n\n“"+concise(card.body,limit:200)+"”\n\nYou can check the source in Memory."
+     } else if let long=state.durable.first(where:{c in c.sources.contains{id in materials.contains{$0.id==id}}}) {
+      message=long.status=="inactive" ? "I’ve updated your memory to reflect the change to “"+long.topic+"”. The source is still available." : "I’ve kept your long-term interest in “"+long.topic+"” with the original passage in Memory."
+     } else {
+      let themes=Set(materials.filter{$0.read || $0.authorConfirmed==true}.compactMap{m in state.spaces.first{$0.id==m.space && $0.id != "inbox"}?.name}).sorted()
+      message=themes.isEmpty ? "Saved for review. I haven’t attributed paper claims or unattributed text to you." : "I’ll use these topics to look for relevant methods — "+themes.joined(separator:", ")+"."
+     }
+    }
+    if !source.externalConsent || completed.externalCalls==0{message! += L("\n\n这次只在本机整理，笔记没有外发。","\n\nProcessed locally. No notes were sent.")}
+    else if completed.detail.contains("模型"){message! += L("\n\n聊天服务这次没接上，我先按本机能核对的原话整理了。","\n\nThe service was unavailable. I used passages I could verify locally.")}
    }
    let papers=materials.filter{$0.kind=="paper"}.count
    if completed.imported==0 && completed.newJudgments==0 {
@@ -360,7 +370,7 @@ enum PersonalNotes {
    if completed.failed>0{folderActivity += " 有\(completed.failed)份正文没能打开，其余已保留；源文件未动，可以换成TXT后再试。"}
    if source.externalConsent && completed.detail.contains("模型"){folderActivity += " 聊天服务暂未接上，这次先在本机整理。"}
    if let message {let entry=Entry(space:newCards.first?.space ?? "inbox",role:"assistant",text:message,memoryReview:true);state.chats.append(entry);if let i=state.folderScans?.firstIndex(where:{$0.id==scanID}){state.folderScans![i].messageID=entry.id}}
-   else{notice="这次没有新内容，原来的资料和记忆都还在。";DispatchQueue.main.asyncAfter(deadline:.now()+8){[weak self] in if self?.notice=="这次没有新内容，原来的资料和记忆都还在。"{self?.notice=""}}}
+   else{notice=L("这次没有新内容，原来的资料和记忆都还在。","No new items. Materials and memories are unchanged.");DispatchQueue.main.asyncAfter(deadline:.now()+8){[weak self] in if self?.notice==L("这次没有新内容，原来的资料和记忆都还在。","No new items. Materials and memories are unchanged."){self?.notice=""}}}
    rebuildReadingLinks()
    mutateScan(scanID){$0.stage="complete";$0.finished=Date()}
   }catch{if scan().stage=="cancelled"{return};mutateScan(scanID){$0.stage="paused";$0.detail=error is CancellationError ? "已保存检查点，尚未完成":error.localizedDescription};folderActivity=error is CancellationError ? "进度留好了，点“继续整理”就能接着看。":"这个文件夹暂时读不到，已收原件和进度留着。重新选择一次文件夹，再继续就好。";notice=folderActivity}
@@ -467,7 +477,7 @@ enum PersonalNotes {
   let credential=key;guard !credential.isEmpty else{mutateScan(scanID){$0.detail="模型未连接，本机结果已保留"};return}
   do{
    let data=try JSONSerialization.data(withJSONObject:excerpts),input=String(decoding:data,as:UTF8.self)
-   folderPhase="原件和判断先收好了，我再看看必要原句的研究用途。"
+   folderPhase=L("原件和判断先收好了，我再看看必要原句的研究用途。","Checking how these passages relate to your research")
    // Fault injection is restricted to an explicitly isolated build library; never touches the real library or OS networking.
    let testEnv=ProcessInfo.processInfo.environment
    if root.path.contains("/build/"),testEnv["PAPERAID_LIBRARY_PATH"]==root.path {
@@ -708,13 +718,13 @@ struct Observation: Codable {
     state.durable.removeAll{$0.folderKey==key && $0.status=="active"};continue
    }
    let dates=accepted.compactMap(\.event).map{fmt.string(from:$0)}
-   var formation="\(accepted.count) 份独立笔记"
-   if let start=dates.first,let end=dates.last{ formation+=" · "+start+(start==end ? "":" 至 "+end) }
-   if accepted.contains(where:{$0.date==nil && $0.estimate != nil}){formation+="（含文件修改时间估算）"}
+   var formation=L("\(accepted.count) 份独立笔记","Independent notes · \(accepted.count)")
+   if let start=dates.first,let end=dates.last{ formation+=" · "+start+(start==end ? "":L(" 至 "," to ")+end) }
+   if accepted.contains(where:{$0.date==nil && $0.estimate != nil}){formation+=L("（含文件修改时间估算）"," (includes estimates from modification dates)")}
    let refs=accepted.map{MemoryRef(materialID:$0.materialID,quote:$0.quote,utf16Offset:$0.offset)}
    let topics=accepted.reversed().prefix(2).map{$0.topic}
-   let use="选文时，优先看能回应「"+topics.joined(separator:"」或「")+"」的工作。"
-   let item=Durable(id:hash(Data(key.utf8)),space:change.space,topic:term,body:"你在不同笔记里反复讨论「"+term+"」。",use:use,sources:sources,status:"active",formation:formation,evidence:refs,folderKey:key)
+   let use=L("选文时，优先看能回应「"+topics.joined(separator:"」或「")+"」的工作。","Prioritize papers about “"+topics.joined(separator:"” or “")+"”.")
+   let item=Durable(id:hash(Data(key.utf8)),space:change.space,topic:term,body:L("你在不同笔记里反复讨论「"+term+"」。","Several notes discuss “"+term+"”."),use:use,sources:sources,status:"active",formation:formation,evidence:refs,folderKey:key)
    if let i=state.durable.firstIndex(where:{$0.folderKey==key}){
     if state.durable[i].status=="active" && state.durable[i].sources != sources{state.durable[i]=item}
    }else if !state.durable.contains(where:{$0.space==change.space && $0.topic==term}){state.durable.append(item)}

@@ -3,7 +3,38 @@ import AppKit
 import PDFKit
 import Combine
 
+enum AppLanguage: String {
+    case system, zh, en
+    static let key = "PaperAidLanguage"
+    static var current: AppLanguage {
+        AppLanguage(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .system
+    }
+    var english: Bool {
+        switch self {
+        case .system: return !(Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") ?? false)
+        case .zh: return false
+        case .en: return true
+        }
+    }
+}
+
+func L(_ zh: String, _ en: String) -> String {
+    AppLanguage.current.english ? en : zh
+}
+
 @MainActor final class LibraryStore: ObservableObject {
+    @Published var language = AppLanguage.current {
+        didSet {
+            UserDefaults.standard.set(language.rawValue, forKey: AppLanguage.key)
+            guard oldValue.english != language.english else { return }
+            resetNote()
+            overviewTask?.cancel()
+            overviewError = ""
+            if notice == Self.chatKeyMessage || notice.hasPrefix("问答需要") || notice.hasPrefix("Chat requires") {
+                notice = Self.chatKeyMessage
+            }
+        }
+    }
     @Published var state = LibraryState()
     @Published var space = "inbox"
     @Published var status = "所有材料留在本机。论文导入不会自动变成个人偏好。"
@@ -118,9 +149,9 @@ import Combine
     }
 
     func memory(material:Material,topic:String,body:String,use:String,long:Bool,confirmed:Bool) throws {
-        guard confirmed,material.kind=="note",material.origin != "artifact",!clean(topic).isEmpty,!clean(body).isEmpty,noteAuthoredLines(material.original).contains(where:{$0.text.contains(body)}) else {throw Failure.message("须确认作者与方向，并使用材料中可定位的本人原话。")}
+        guard confirmed,material.kind=="note",material.origin != "artifact",!clean(topic).isEmpty,!clean(body).isEmpty,noteAuthoredLines(material.original).contains(where:{$0.text.contains(body)}) else {throw Failure.message(L("须确认作者与方向，并使用材料中可定位的本人原话。","Confirm authorship and select an exact passage from your own note."))}
         if let i=state.materials.firstIndex(where:{$0.id==material.id}){state.materials[i].authorConfirmed=true;routeMaterial(material.id)}
-        guard let actual=state.materials.first(where:{$0.id==material.id}),actual.space != "inbox" else{throw Failure.message("原文已保存，方向仍不明确；可在资料库纠正归类后整理记忆。")}
+        guard let actual=state.materials.first(where:{$0.id==material.id}),actual.space != "inbox" else{throw Failure.message(L("原文已保存，方向仍不明确；可在资料库纠正归类后整理记忆。","Source saved. Link it to a research area before adding a memory."))}
         let target=actual.space
         if long {
             if let i=state.durable.firstIndex(where:{$0.space==target && $0.topic==topic}) {
@@ -173,14 +204,14 @@ import Combine
         let s=workspace ?? space
         let previousSearchFailure=searchFailure,previousRetry=searchRetry,priorNotice=notice
         guard !clean(query).isEmpty else{status="请填写可发送给公开索引的主题词。";return}
-        busy=true;notice="";phase="正在核对刚添加的链接"
+        busy=true;notice="";phase=L("正在核对刚添加的链接","Checking new links")
         searchFailure="";searchRetry=nil
         var committed=false
         defer {
             busy=false;phase=""
             if !announce && !committed {searchFailure=previousSearchFailure;searchRetry=previousRetry;notice=priorNotice}
             if !committed && !Task.isCancelled && announce {
-                if searchFailure.isEmpty {searchFailure="研究资料有变化，这次查找已停止。请按新资料再找一次。"}
+                if searchFailure.isEmpty {searchFailure=L("研究资料有变化，这次查找已停止。请按新资料再找一次。","Materials changed. Search again to use the updated library.")}
                 searchRetry=(query,intent,required,alpha,extras,s,expanding)
             }
         }
@@ -188,18 +219,18 @@ import Combine
         guard !Task.isCancelled else{return}
         rebuildReadingLinks()
         let profileAtStart=profileSignature(s)
-        phase="我在沿着这个问题找论文。"
+        phase=L("我在沿着这个问题找论文。","Searching for papers on this question")
         var analysisKey=state.modelPermission && state.intelligent==true ? key:""
         if LocalReader.ready && !analysisKey.isEmpty {
             // Do not send a library excerpt to test service availability.
             do {_ = try await PaperAPI.ask(analysisKey,"Return JSON {\"ok\":true}","test",timeout:9)}
             catch {analysisKey=""}
         }
-        phase="正在分别对照近期问题和长期研究方向"
+        phase=L("正在分别对照近期问题和长期研究方向","Checking recent questions and long-term interests")
         let plan=expanding ? nil : await planSearch(intent.isEmpty ? query:intent,space:s,topicsOnly:!announce)
         let planned=expanding ? [query]:(plan?.queries.compactMap(PaperAPI.publicQuery) ?? [])
         let routes=Array(NSOrderedSet(array:planned+(query=="research methods" ? []:[clean(query)])+(extras ? discoveryRoutes(in:s):[])).array.compactMap{$0 as? String}.prefix(3))
-        guard !routes.isEmpty else{searchFailure="还没有合适的检索词。试着告诉我具体的问题或方法名。";return}
+        guard !routes.isEmpty else{searchFailure=L("还没有合适的检索词。试着告诉我具体的问题或方法名。","I need more specific search terms. Try a research question or method name.");return}
         let focus=plan?.focus ?? (intent.isEmpty ? query:intent)
         let conditions=plan?.requirements.filter{!clean($0).isEmpty} ?? []
         let required=conditions.isEmpty || expanding || clean(required).isEmpty ? required:conditions.joined(separator:"\n")
@@ -232,7 +263,7 @@ import Combine
                 seen.formUnion(aliases);titles.insert(k);pool.append(c)
             }
         }
-        phase="正在从 \(pool.count) 条去重结果中选取候选"
+        phase=L("正在从 \(pool.count) 条去重结果中选取候选","Shortlisting from \(pool.count) unique results")
         pool=await LocalReader.select(pool,focus:focus)
         guard !Task.isCancelled else{return}
         let reviewKey=analysisKey
@@ -268,17 +299,17 @@ import Combine
         if pool.isEmpty {
             if await revisit(){committed=true;return}
             if !announce {return}
-            if groups.isEmpty {searchFailure="没能连上论文数据库。请检查网络，再试一次。"}
-            else if !errors.isEmpty {searchFailure="有些论文数据库没连上，其他来源暂时没找到合适的新论文。"}
-            else if raw==0 {searchFailure="这个主题暂时没搜到论文。换个方法名或更宽的主题试试。"}
-            else {searchFailure="这次没有新的合适论文。可以换个关键词再找。"}
+            if groups.isEmpty {searchFailure=L("没能连上论文数据库。请检查网络，再试一次。","Couldn’t reach the paper indexes. Check your connection and try again.")}
+            else if !errors.isEmpty {searchFailure=L("有些论文数据库没连上，其他来源暂时没找到合适的新论文。","Some indexes were unavailable. No new matches from the others.")}
+            else if raw==0 {searchFailure=L("这个主题暂时没搜到论文。换个方法名或更宽的主题试试。","No results. Try a method name or a broader topic.")}
+            else {searchFailure=L("这次没有新的合适论文。可以换个关键词再找。","No new matches. Try different keywords.")}
             status=searchFailure
             return
         }
         var checked=[Candidate]()
         let cache=root.appendingPathComponent("PaperCache")
         for start in stride(from:0,to:pool.count,by:5) {
-            phase="正在比较方法和实验 · 已完成 \(start) / \(pool.count) 篇"
+            phase=L("正在比较方法和实验 · 已完成 \(start) / \(pool.count) 篇","Comparing methods and experiments · \(start) of \(pool.count)")
             let batch=Array(pool[start..<min(start+5,pool.count)])
             let values=await withTaskGroup(of:(Int,Candidate).self,returning:[Candidate].self) { group in
                 for (offset,c) in batch.enumerated(){group.addTask {
@@ -300,14 +331,14 @@ import Combine
             checked[i].collected=state.materials.contains{$0.kind=="paper" && c.matches($0)}
         }
         checked=discoveryPool(checked,required:required,intent:intent)
-        if checked.isEmpty {if await revisit(){committed=true;return};if !announce{return};searchFailure="这批结果里没有合适的新论文。换个具体的方法名试试。";return}
+        if checked.isEmpty {if await revisit(){committed=true;return};if !announce{return};searchFailure=L("这批结果里没有合适的新论文。换个具体的方法名试试。","No new matches in this batch. Try a specific method name.");return}
         let rankingIntent=clean(shortContext(s,intent:intent)).isEmpty && !state.durable.contains(where:{$0.space==s && $0.status=="active"}) ? focus:intent
         let shortText=shortContext(s,intent:rankingIntent)
         let longText=state.durable.filter{$0.space==s && $0.status=="active"}.map{$0.topic+" "+$0.body+" "+$0.use}.joined(separator:"\n")
         let hasShort = !clean(shortText).isEmpty
         let hasLong = state.durable.contains{$0.space==s && $0.status=="active"}
         let effective = hasShort ? (hasLong ? alpha : 1.0) : (hasLong ? 0.0 : alpha)
-        phase="正在分别比较当前问题和长期方向"
+        phase=L("正在分别比较当前问题和长期方向","Comparing current and long-term interests")
         let inputs=checked
         let vectors=await Task.detached(priority:.userInitiated){try? E5.match(short:shortText,long:longText,routes:routes,papers:inputs)}.value
         guard !Task.isCancelled,profileSignature(s)==profileAtStart,!folderBusy,!analyzing else{status="研究资料已更新，本轮已停止。";return}
@@ -323,10 +354,10 @@ import Combine
         guard !Task.isCancelled,profileSignature(s)==profileAtStart,!folderBusy,!analyzing else{return}
         let displayed=displayedKeys(intent,s)
         ps.removeAll{excluded($0,s) || $0.wasShown(displayed)}
-        if ps.isEmpty {if !announce{return};searchFailure="没有找到新的合适论文，换个关键词再试试。";return}
+        if ps.isEmpty {if !announce{return};searchFailure=L("没有找到新的合适论文，换个关键词再试试。","No new matches. Try a different keyword.");return}
         let warning="公开索引命中 \(raw)，先去重/排已读后候选 \(pool.count)/20。\(errors.isEmpty ? "" : "部分索引失败："+errors.joined(separator:"；"))\n本地编码器：\(encoder)。缺失画像时仅使用现有分数；两份都缺失时为公开主题发现结果，零分不代表偏好。全文状态表示实际文本覆盖；逐篇语义状态显示模型是否成功运行。硬条件须有正文定位证据。\(clean(required).isEmpty ? "" : "有硬条件：未证实候选不列入精确推荐。")"
         var run=Run(space:s,intent:intent,queries:routes,required:required,alpha:effective,encoder:encoder,papers:ps,warning:warning)
-        guard run.pick != nil else{searchFailure="这次没找到符合条件的新论文。可以放宽条件再试。";return}
+        guard run.pick != nil else{searchFailure=L("这次没找到符合条件的新论文。可以放宽条件再试。","No new papers met these criteria. Try relaxing a constraint.");return}
         committed=true
         run.profileSignature=profileSignature(s)
         if announce{state.lastProactive[s]=Date();appendJournal(run,paper:run.pick,automatic:false)}
@@ -351,25 +382,25 @@ import Combine
         r.papers[i].evidence=quote;r.papers[i].locator="PDF 第 \(page) 页 · 人工核验"
         r.papers[i].reason="人工核验条件："+r.required+"。用途仍需结合本轮研究判断；短/长期得分保持独立。"
         if let j=state.runs.firstIndex(where:{$0.id==r.id}){state.runs[j]=r}
-        if r.pick?.id != currentRun?.pick?.id {appendJournal(r,paper:r.pick,automatic:false,adjustment:"核验条件后重新选择")}
+        if r.pick?.id != currentRun?.pick?.id {appendJournal(r,paper:r.pick,automatic:false,adjustment:L("核验条件后重新选择","Updated after checking criteria"))}
         currentRun=r;save();refreshPick();status="已保存人工核验、固定版本哈希、页码与原句。"
     }
     func saveWeight(){
         guard let run=currentRun else{return}
-        guard run.papers.contains(where:{$0.short != nil && $0.long != nil}) else{say("目前只有一组有效线索，暂时没有两组分数可调。",in:run.space);return}
+        guard run.papers.contains(where:{$0.short != nil && $0.long != nil}) else{say(L("目前只有一组有效线索，暂时没有两组分数可调。","Only one set of interests is available. I need both to adjust the balance."),in:run.space);return}
         state.weights[run.space]=run.alpha
-        say("已记住这个方向的短期权重 \(Int((run.alpha*100).rounded()))%，有明确要求时优先按当次要求。",in:run.space)
+        say(L("已记住这个方向的短期权重 \(Int((run.alpha*100).rounded()))%，有明确要求时优先按当次要求。","Saved a \(Int((run.alpha*100).rounded()))% weight for recent interests. Explicit instructions take priority."),in:run.space)
     }
     func expandSearch() async {
         guard let run=currentRun else{return}
         let request="补搜相邻方法或不同术语，避开已有检索词 "+run.queries.joined(separator:" / ")+"。原问题："+run.intent
         let plan=await planSearch(request,space:run.space)
-        guard let q=plan?.queries.compactMap(PaperAPI.publicQuery).first(where:{!run.queries.contains($0)}) else{say("没有找到更好的补搜词，已保留这一轮。",in:run.space);return}
+        guard let q=plan?.queries.compactMap(PaperAPI.publicQuery).first(where:{!run.queries.contains($0)}) else{say(L("没有找到更好的补搜词，已保留这一轮。","No better search terms found. I’ve kept the current results."),in:run.space);return}
         await search(query:q,intent:run.intent,required:run.required,alpha:run.alpha,extras:true,workspace:run.space,expanding:true)
     }
     func feedback(_ type:String) {
         guard var r=currentRun else{return}
-        guard ["too_broad","too_narrow"].contains(type),r.papers.contains(where:{$0.short != nil && $0.long != nil}) else{say("这轮只有一组研究线索。等积累到另一组，再调整长短期的比重。",in:r.space);return}
+        guard ["too_broad","too_narrow"].contains(type),r.papers.contains(where:{$0.short != nil && $0.long != nil}) else{say(L("这轮只有一组研究线索。等积累到另一组，再调整长短期的比重。","I need both recent and long-term interests to adjust the balance."),in:r.space);return}
         if type=="too_broad"{r.alpha=min(1,r.alpha+0.1)}
         if type=="too_narrow"{r.alpha=max(0,r.alpha-0.1)}
         for i in r.papers.indices {
@@ -380,8 +411,8 @@ import Combine
         if let winner=r.pick,let i=state.chats.lastIndex(where:{$0.recommendationRunID==r.id}){
             state.chats[i].paper=winner;state.chats[i].text=winner.chatSummary ?? winner.title
         }
-        appendJournal(r,paper:r.pick,automatic:false,adjustment:type=="too_broad" ? "更贴近当前问题":"拓宽选文范围")
-        currentRun=r;refreshPick();say(type=="too_broad" ? "这轮我会更贴近你当前的问题，已重新排列这些论文。" : "这轮我会多考虑一些能拓宽方向的论文，已重新排列这些论文。")
+        appendJournal(r,paper:r.pick,automatic:false,adjustment:type=="too_broad" ? L("更贴近当前问题","Closer to the current question"):L("拓宽选文范围","Broader search"))
+        currentRun=r;refreshPick();say(type=="too_broad" ? L("这轮我会更贴近你当前的问题，已重新排列这些论文。","I’ve reordered the papers to favor your current question.") : L("这轮我会多考虑一些能拓宽方向的论文，已重新排列这些论文。","I’ve reordered the papers to give more weight to broader interests."))
     }
     func configureProactive() {
         proactiveTask?.cancel();proactiveTask=nil
@@ -550,7 +581,7 @@ import Combine
     func findAnother() async {
         guard !busy,!analyzing,!folderBusy else{return}
         guard var r=currentRun,r.profileSignature==profileSignature(r.space) else{
-            await converse("推荐最值得读的一篇");return
+            await converse(L("推荐最值得读的一篇","Find a paper"));return
         }
         let previous=displayedKeys()
         let scope=r.space
@@ -558,16 +589,16 @@ import Combine
         guard var p=r.pick else{
             if let q=r.queries.first{
                 await search(query:q,intent:r.intent,required:r.required,alpha:r.alpha,extras:true,workspace:r.space)
-            }else{await converse("推荐最值得读的一篇")}
+            }else{await converse(L("推荐最值得读的一篇","Find a paper"))}
             return
         }
-        busy=true;phase="正在读下一篇的关键段落";notice=""
+        busy=true;phase=L("正在读下一篇的关键段落","Reading key passages from the next paper");notice=""
         defer {busy=false;phase=""}
         if LocalReader.ready {
             let original=p,cache=root.appendingPathComponent("PaperCache")
             p=await Task.detached{LocalReader.readingCopy(original,cache:cache)}.value
         }
-        guard !Task.isCancelled,currentRun?.id==r.id,r.profileSignature==profileSignature(r.space),!excluded(p,r.space),!p.wasShown(displayedKeys()),let i=r.papers.firstIndex(where:{$0.id==p.id}) else{searchFailure="研究资料已更新，请再找一次。";return}
+        guard !Task.isCancelled,currentRun?.id==r.id,r.profileSignature==profileSignature(r.space),!excluded(p,r.space),!p.wasShown(displayedKeys()),let i=r.papers.firstIndex(where:{$0.id==p.id}) else{searchFailure=L("研究资料已更新，请再找一次。","Your library changed. Please search again.");return}
         r.id=UUID().uuidString;r.date=Date();r.proactive=false;r.papers[i]=p
         state.runs.append(r);if state.runs.count>80{state.runs.removeFirst()}
         state.lastProactive[r.space]=Date();appendJournal(r,paper:p,automatic:false)
@@ -588,7 +619,7 @@ struct ReaderNote:Decodable {
     }
     let lines:[Line]
     static let version=8
-    static let ungrounded="推荐理由暂未生成，没能把研究问题和原文对应起来。可以重试。"
+    static var ungrounded:String { L("推荐理由暂未生成，没能把研究问题和原文对应起来。可以重试。","Couldn’t connect this question to the source. You can retry the explanation.") }
     static let prompt="""
     你是熟悉对方课题、有自己判断的朋友。直接分享你真正想让他看到的那个细节。根据当下问题、原文和研究进度决定从发现、方法还是一个意外切入。每段都要有换篇论文或换个研究问题就不成立的内容。记忆只在能说明价值时自然提一次，不逐句复述用户的话。不寒暄，不打分，不写小标题、编号、引文标记或固定开场。
     把中间的道理讲透。原文里作者怎么做、比较了什么、看见了什么？这对眼下的研究具体哪一步有用，为什么你会想到这里？只讲证据支持的部分，别补造结果，也别把论文中的指标等同于用户要测的概念。只提供间接借鉴时说明可借用的地方。讲清这层关系后，如果真有值得兴奋的延伸，再自然地接一小段自己的想法，标明是推想。优先顺着有根据的前提推进，别为显得严谨而抬杠、强塞安全提醒、对照实验或追问。
@@ -618,7 +649,7 @@ struct ReaderNote:Decodable {
         for line in lines {
             let s=clean(line.text),word=clean(line.focus)
             let banned=["值得一读","挺适合你现在读","值得你现在看","第一项","第二项","这两问完全","共同受到了什么影响","有一定的参考价值","提供了新的视角","很有启发","你最近在琢磨","给你的研究提供","这篇让我想把两个问题分开问","**","http://","https://"]
-            guard (8...260).contains(s.count),!sentences.contains(s),!banned.contains(where:s.contains),
+            guard (8...(AppLanguage.current.english ? 650:260)).contains(s.count),!sentences.contains(s),!banned.contains(where:s.contains),
                   !s.contains("\n"),
                   (2...48).contains(word.count),!["当前","问题","论文","研究","实验","方法","是否","结果","模型","可以","如何","影响","对比","什么","这个","你的","the","and","of","to"].contains(word.lowercased()),
                   context.contains(where:{$0.localizedCaseInsensitiveContains(word)}),
@@ -659,24 +690,24 @@ struct ReaderNote:Decodable {
               run.profileSignature==profileSignature(run.space),!loadFailed,!saveFailed else{return}
         guard noteTask==nil else{return}
         let sources=ReaderNote.sources(pick)
-        guard !sources.isEmpty else {noteStatus="目前只有题录，缺少能核对的原文。";return}
-        guard hasChatKey else {noteStatus="填写 DeepSeek API Key 后，可以结合研究问题解释这篇论文。";return}
+        guard !sources.isEmpty else {noteStatus=L("目前只有题录，缺少能核对的原文。","Only citation details are available. There is no passage to check yet.");return}
+        guard hasChatKey else {noteStatus=L("填写 DeepSeek API Key 后，可以结合研究问题解释这篇论文。","Add your DeepSeek API key for an explanation tailored to your question.");return}
         let context=noteContext(run)
         let queries=context.isEmpty ? Array(run.queries.filter{$0 != "research methods"}.prefix(2)).map{String($0.prefix(120))} : []
-        guard !(context+queries).isEmpty else {noteStatus="现有线索还不足以说明这篇能帮到哪里，先保留原文。";return}
+        guard !(context+queries).isEmpty else {noteStatus=L("现有线索还不足以说明这篇能帮到哪里，先保留原文。","I need more context to explain the connection. The source is still available.");return}
         let credential=key
         let revision=selectionRevision
         let journalID=state.journals?.last(where:{$0.space==run.space && $0.selection?.runID==run.id && $0.selection?.paperID==pick.id})?.id
         let input:[String:Any]=["文件夹中已有，结合新问题说清重看价值":isRead(pick,run.space),"研究问题":context,"检索线索（不能推断为用户观点）":queries,"论文":pick.title,
                                 "硬条件未核实":pick.gate.hasPrefix("unknown"),
                                 "原文":sources.enumerated().map{["id":$0.offset,"出处":$0.element.locator,"引文":$0.element.quote] as [String:Any]}]
-        noteStatus="正在请 DeepSeek 对照研究问题和原文…"
+        noteStatus=L("正在请 DeepSeek 对照研究问题和原文…","Asking DeepSeek to compare your question with the source…")
         noteTask=Task { [weak self] in
             guard let self else{return}
             defer {
                 if revision==self.selectionRevision {
                     self.noteTask=nil
-                    if self.noteStatus.hasPrefix("正在请") {self.noteStatus="资料或设置有变化，请重新生成。"}
+                    if self.noteStatus.hasPrefix("正在请") || self.noteStatus.hasPrefix("Asking DeepSeek") {self.noteStatus=L("资料或设置有变化，请重新生成。","Materials or settings changed. Please try again.")}
                     self.objectWillChange.send()
                 }
             }
@@ -712,11 +743,11 @@ struct ReaderNote:Decodable {
             } catch {
                 guard valid() else{return}
                 let reason=error.localizedDescription
-                if reason.contains("HTTP 401"){self.noteStatus="DeepSeek 密钥无效，更新后可以重试。"}
-                else if reason.contains("HTTP 402"){self.noteStatus="DeepSeek 余额不足，充值后可以重试。"}
-                else if reason.contains("HTTP 429"){self.noteStatus="DeepSeek 请求频繁，稍后可以重试。"}
+                if reason.contains("HTTP 401"){self.noteStatus=L("DeepSeek 密钥无效，更新后可以重试。","Invalid DeepSeek key. Update it in Settings and retry.")}
+                else if reason.contains("HTTP 402"){self.noteStatus=L("DeepSeek 余额不足，充值后可以重试。","Insufficient DeepSeek credit. Top up and retry.")}
+                else if reason.contains("HTTP 429"){self.noteStatus=L("DeepSeek 请求频繁，稍后可以重试。","DeepSeek rate limit reached. Try again later.")}
                 else if error is DecodingError || reason==ReaderNote.ungrounded {self.noteStatus=ReaderNote.ungrounded}
-                else {self.noteStatus="推荐理由暂未生成，论文和原文已保留。"}
+                else {self.noteStatus=L("推荐理由暂未生成，论文和原文已保留。","No explanation generated. The paper and its sources are still available.")}
             }
         }
     }

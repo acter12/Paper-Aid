@@ -205,11 +205,11 @@ extension PaperAPI {
         }
         guard !pending.isEmpty else{return}
         let credential=key
-        guard !credential.isEmpty else {analysisFailure="DeepSeek 没有可用的密钥。请在设置中检查。";folderActivity=analysisFailure;return}
+        guard !credential.isEmpty else {analysisFailure=L("DeepSeek 没有可用的密钥。请在设置中检查。","Add a DeepSeek key in Settings.");folderActivity=analysisFailure;return}
         analysisFailure=""
         analyzing=true
         defer{analyzing=false;phase="";save()}
-        phase="正在梳理资料之间的关系"
+        phase=L("正在梳理资料之间的关系","Connecting related materials")
         folderPhase=phase
         let titles=state.materials.filter{eligibleForAI($0) && $0.origin != "artifact" && $0.origin != "archive"}
         let sketch=titles.prefix(150).map{["name":$0.source,"excerpt":String($0.original.prefix(300))]}
@@ -252,21 +252,21 @@ extension PaperAPI {
                         guard !Task.isCancelled,state.modelPermission,state.intelligent==true else{tasks.cancelAll();return}
                         for item in items where ids.contains(item.id) {applyAssessment(item)}
                         done+=ids.count
-                        phase="正在判断哪些资料能帮助选文 · \(done)/\(pending.count)"
+                        phase=L("正在判断哪些资料能帮助选文 · \(done)/\(pending.count)","Checking which materials can guide recommendations · \(done)/\(pending.count)")
                         folderPhase=phase
                         save()
                     }
                 }
             }
             let missed=state.materials.filter{eligibleForAI($0) && $0.assessment==nil}.count
-            analysisFailure=missed==0 ? "" : "还有 \(missed) 份资料没能完成归类。"
+            analysisFailure=missed==0 ? "" : L("还有 \(missed) 份资料没能完成归类。","Files still awaiting review · \(missed)")
             folderActivity=analysisFailure
             if let first=referenceSpace,space=="inbox" || !state.materials.contains(where:{$0.space==space && $0.assessment != nil}) {space=first;state.selectedSpace=first}
         } catch {
             if Task.isCancelled {return}
-            if error.localizedDescription.contains("HTTP 402"){analysisFailure="DeepSeek 余额不足。充值后可以重试归类。"}
-            else if error.localizedDescription.contains("HTTP 401"){analysisFailure="DeepSeek 密钥无效，请在设置中更新。"}
-            else{analysisFailure="暂时没能完成归类。原件已保留，稍后可以重试。"}
+            if error.localizedDescription.contains("HTTP 402"){analysisFailure=L("DeepSeek 余额不足。充值后可以重试归类。","Insufficient DeepSeek credit. Top up and retry classification.")}
+            else if error.localizedDescription.contains("HTTP 401"){analysisFailure=L("DeepSeek 密钥无效，请在设置中更新。","Invalid DeepSeek key. Update it in Settings.")}
+            else{analysisFailure=L("暂时没能完成归类。原件已保留，稍后可以重试。","Classification incomplete. Originals kept. Try again later.")}
             folderActivity=analysisFailure
         }
     }
@@ -347,13 +347,13 @@ struct ResearchPlan:Decodable {
         return try? await PaperAPI.structured(ResearchPlan.self,key:key,prompt:prompt,input:input)
     }
 
-    static var chatKeyMessage:String {"问答需要你自己的 DeepSeek API Key。请在设置中填写，然后重新发送。"}
+    static var chatKeyMessage:String {L("问答需要你自己的 DeepSeek API Key。请在设置中填写，然后重新发送。","Chat requires your own DeepSeek API key. Add it in Settings, then send again.")}
     var hasChatKey:Bool {state.intelligent==true && state.modelPermission && !clean(key).isEmpty}
 
     func colleagueReply(_ message:String) async {
         let s=currentRun?.space ?? researchSpace
         guard hasChatKey else {notice=Self.chatKeyMessage;return}
-        busy=true;phase="正在对照研究记录和论文证据"
+        busy=true;phase=L("正在对照研究记录和论文证据","Checking research notes and paper evidence")
         defer{busy=false;phase=""}
         var input=researchContext(s)
         input["question"]=message
@@ -373,7 +373,7 @@ struct ResearchPlan:Decodable {
             say(response.answer,in:s)
             saveObservation(response.observation,in:message,space:s)
         } catch {let reason=error.localizedDescription
-            say(reason.contains("HTTP 402") ? "DeepSeek 余额不足，暂时不能回答。充值后再试一次。" : reason.contains("HTTP 401") ? "DeepSeek 密钥无效，请在设置中更新后重试。" : "没能收到 DeepSeek 的回复。问题已保留，稍后可以重试。",in:s)}
+            say(reason.contains("HTTP 402") ? L("DeepSeek 余额不足，暂时不能回答。充值后再试一次。","Insufficient DeepSeek credit. Top up and retry.") : reason.contains("HTTP 401") ? L("DeepSeek 密钥无效，请在设置中更新后重试。","Invalid DeepSeek key. Update it in Settings and retry.") : L("没能收到 DeepSeek 的回复。问题已保留，稍后可以重试。","No reply from DeepSeek. Your question is saved. Try again later."),in:s)}
     }
 }
 

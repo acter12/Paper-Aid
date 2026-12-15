@@ -176,31 +176,42 @@ struct EditorSheet:View {
     @State var error=""
     var body:some View{
         VStack(alignment:.leading,spacing:16){
-            HStack{Text(kind=="settings" ? "DeepSeek" : kind=="link" ? "放一个论文链接":"存链接").font(.title2.bold());Spacer();Button("关闭"){dismiss()}.keyboardShortcut(.cancelAction)}
+            HStack{Text(kind=="settings" ? L("设置","Settings") : kind=="link" ? L("放一个论文链接","Add a paper link"):L("存链接","Save link")).font(.title2.bold());Spacer();Button(L("关闭","Close")){dismiss()}.keyboardShortcut(.cancelAction)}
+            if kind=="settings" {
+                Picker(L("语言 / Language","Language / 语言"), selection: $db.language) {
+                    Text(L("跟随系统","System default")).tag(AppLanguage.system)
+                    Text("简体中文").tag(AppLanguage.zh)
+                    Text("English").tag(AppLanguage.en)
+                }
+                Text(L("新回答和推荐解释会使用所选语言，原文和历史记录保持不变。","New replies and explanations use this language. Your sources and chat history stay as written."))
+                    .font(.caption).foregroundStyle(.secondary)
+                Divider()
+                Text("DeepSeek").font(.headline)
+            }
             if kind=="settings",db.isolated {
-                Text("当前使用独立资料库。不会读取或修改系统钥匙串。")
+                Text(L("当前使用独立资料库。不会读取或修改系统钥匙串。","This library is isolated. Paper-Aid won’t read or change your Keychain."))
             } else if kind=="settings" {
-                SecureField(db.state.modelPermission ? "输入新的 API Key" : "粘贴 API Key",text:$secret)
+                SecureField(db.state.modelPermission ? L("输入新的 API Key","Enter a replacement API key") : L("粘贴 API Key","Paste your API key"),text:$secret)
                     .textFieldStyle(.roundedBorder).onSubmit{saveSecret()}
-                Text("密钥保存在系统钥匙串。启用后，DeepSeek 可接收允许分析的文件名与内容片段、研究记忆和相关对话，用于归类、研究记忆、讨论和选文讲解。保存不代表连接已验证。").font(.caption).foregroundStyle(.secondary)
+                Text(L("密钥保存在系统钥匙串。启用后，DeepSeek 可接收允许分析的文件名与内容片段、研究记忆和相关对话，用于归类、研究记忆、讨论和选文讲解。保存不代表连接已验证。","Your key is stored in macOS Keychain. DeepSeek may receive file names and excerpts you allow, research memories and relevant chats for classification, discussion and paper explanations. Saving the key does not test the connection.")).font(.caption).foregroundStyle(.secondary)
                 if !error.isEmpty {Text(error).foregroundStyle(.red)}
                 HStack {
                     if db.state.modelPermission {
-                        Button("移除密钥",role:.destructive) {
+                        Button(L("移除密钥","Remove key"),role:.destructive) {
                             do {try writeKeychain("");db.setModelPermission(false);secret="";dismiss()}
-                            catch {self.error="未能移除密钥，请检查钥匙串权限。"}
+                            catch {self.error=L("未能移除密钥，请检查钥匙串权限。","Could not remove the key. Check Keychain permissions.")}
                         }
                     }
                     Spacer()
-                    Button("保存"){saveSecret()}.buttonStyle(.borderedProminent).tint(.teal).disabled(clean(secret).isEmpty)
+                    Button(L("保存","Save")){saveSecret()}.buttonStyle(.borderedProminent).tint(.teal).disabled(clean(secret).isEmpty)
                 }
             } else if kind=="link" {
                 TextField("https://doi.org/...",text:$title).textFieldStyle(.roundedBorder)
                 if !error.isEmpty{Text(error).foregroundStyle(.red)}
-                Button("保存"){do{if let m=try db.addLink(title){db.receive(m)};dismiss()}catch{self.error="这个链接还不完整。检查一下地址，再试一次。"}}.buttonStyle(.borderedProminent).tint(.teal)
+                Button(L("保存","Save")){do{if let m=try db.addLink(title){db.receive(m)};dismiss()}catch{self.error=L("这个链接还不完整。检查一下地址，再试一次。","Enter a complete URL and try again.")}}.buttonStyle(.borderedProminent).tint(.teal)
             }
 
-        }.padding(26).frame(width:kind=="settings" ? 410:620)
+        }.padding(26).frame(width:kind=="settings" ? 450:620)
     }
     private func saveSecret(){
         let value=secret.trimmingCharacters(in:.whitespacesAndNewlines)
@@ -209,9 +220,9 @@ struct EditorSheet:View {
             try writeKeychain(value)
             secret=""
             db.setModelPermission(true)
-            db.notice="已保存 DeepSeek 密钥"
+            db.notice=L("已保存 DeepSeek 密钥","DeepSeek key saved")
             dismiss()
-        } catch {self.error="未能保存，请检查钥匙串权限。"}
+        } catch {self.error=L("未能保存，请检查钥匙串权限。","Could not save the key. Check Keychain permissions.")}
     }
 }
 struct MemoryEditor:View {
@@ -224,14 +235,14 @@ struct MemoryEditor:View {
     @State var long=false
     @State var confirmed=false
     @State var error=""
-    var body:some View{VStack(alignment:.leading,spacing:14){HStack{Text("从原话写入记忆").font(.title2.bold());Spacer();Button("取消"){dismiss()}};Text(material.title).font(.headline);ScrollView{Text(material.original).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.frame(height:150).padding(10).background(Color.secondary.opacity(0.05));TextField("主题（同主题会更新现有卡片）",text:$topic).textFieldStyle(.roundedBorder);TextField("粘贴上方一段本人原话（精确匹配）",text:$quote,axis:.vertical).lineLimit(2...5).textFieldStyle(.roundedBorder);TextField("这条记忆怎样用于推荐？",text:$use).textFieldStyle(.roundedBorder);Toggle("我明确将此设为持续的长期方向",isOn:$long);Toggle("确认这段判断由我撰写；不是论文原文或导读",isOn:$confirmed);Text("来源保留材料 ID 与固定原文；未经确认的内容不会提升成画像。").font(.caption).foregroundStyle(.secondary);if !error.isEmpty{Text(error).foregroundStyle(.red)};Button("确认写入") {do{try db.memory(material:material,topic:topic,body:quote,use:use,long:long,confirmed:confirmed);dismiss()}catch{self.error=error.localizedDescription}}.buttonStyle(.borderedProminent).tint(.teal).disabled(!confirmed || clean(quote).isEmpty || clean(topic).isEmpty)}.padding(26).frame(width:650)}
+    var body:some View{VStack(alignment:.leading,spacing:14){HStack{Text(L("从原话写入记忆","Add a memory from a quote")).font(.title2.bold());Spacer();Button(L("取消","Cancel")){dismiss()}};Text(material.title).font(.headline);ScrollView{Text(material.original).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)}.frame(height:150).padding(10).background(Color.secondary.opacity(0.05));TextField(L("主题（同主题会更新现有卡片）","Topic (an existing topic will be updated)"),text:$topic).textFieldStyle(.roundedBorder);TextField(L("粘贴上方一段本人原话（精确匹配）","Paste your exact words from the text above"),text:$quote,axis:.vertical).lineLimit(2...5).textFieldStyle(.roundedBorder);TextField(L("这条记忆怎样用于推荐？","How should this guide recommendations?"),text:$use).textFieldStyle(.roundedBorder);Toggle(L("我明确将此设为持续的长期方向","Keep this as a long-term research interest"),isOn:$long);Toggle(L("确认这段判断由我撰写；不是论文原文或导读","I wrote this passage and it expresses my own judgment."),isOn:$confirmed);Text(L("来源保留材料 ID 与固定原文；未经确认的内容不会提升成画像。","The original quote and source ID will be retained. Only confirmed statements shape your profile.")).font(.caption).foregroundStyle(.secondary);if !error.isEmpty{Text(error).foregroundStyle(.red)};Button(L("确认写入","Save memory")) {do{try db.memory(material:material,topic:topic,body:quote,use:use,long:long,confirmed:confirmed);dismiss()}catch{self.error=error.localizedDescription}}.buttonStyle(.borderedProminent).tint(.teal).disabled(!confirmed || clean(quote).isEmpty || clean(topic).isEmpty)}.padding(26).frame(width:650)}
 }
 struct MaterialView:View {
     @EnvironmentObject var db:LibraryStore
     @Environment(\.dismiss) var dismiss
     let material:Material
     @State var memory=false
-    var body:some View{VStack(alignment:.leading,spacing:12){HStack{Text(material.title).font(.headline);Spacer();if let file=material.file{Button("用系统打开原件"){NSWorkspace.shared.open(db.root.appendingPathComponent("Originals").appendingPathComponent(file))}};if material.kind=="note",material.origin != "artifact",material.space != "inbox"{Button("添加记忆"){memory=true}};Button("关闭"){dismiss()}.keyboardShortcut(.cancelAction)};if let file=material.file,file.hasSuffix(".pdf"){PDFPane(url:db.root.appendingPathComponent("Originals").appendingPathComponent(file))}else{ScrollView{Text(material.original.isEmpty ? "原件已保存，未解析出文本。":material.original).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding()}};Text("来源：\(material.source) · \(material.locator ?? "原始段落")").font(.caption).foregroundStyle(.secondary)}.padding(20).frame(width:760,height:530).sheet(isPresented:$memory){MemoryEditor(material:material).environmentObject(db)}}
+    var body:some View{VStack(alignment:.leading,spacing:12){HStack{Text(material.title).font(.headline);Spacer();if let file=material.file{Button(L("用系统打开原件","Open original")){NSWorkspace.shared.open(db.root.appendingPathComponent("Originals").appendingPathComponent(file))}};if material.kind=="note",material.origin != "artifact",material.space != "inbox"{Button(L("添加记忆","Add memory")){memory=true}};Button(L("关闭","Close")){dismiss()}.keyboardShortcut(.cancelAction)};if let file=material.file,file.hasSuffix(".pdf"){PDFPane(url:db.root.appendingPathComponent("Originals").appendingPathComponent(file))}else{ScrollView{Text(material.original.isEmpty ? L("原件已保存，未解析出文本。","Original saved. No text could be extracted."):material.original).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading).padding()}};Text(L("来源：","Source · ")+material.source+" · "+(material.locator ?? L("原始段落","Original passage"))).font(.caption).foregroundStyle(.secondary)}.padding(20).frame(width:760,height:530).sheet(isPresented:$memory){MemoryEditor(material:material).environmentObject(db)}}
 }
 struct PDFPane:NSViewRepresentable {
     let url:URL

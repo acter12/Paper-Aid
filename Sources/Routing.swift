@@ -45,7 +45,7 @@ import PDFKit
   guard let i=state.materials.firstIndex(where:{$0.id==id}) else{return "inbox"}
   if state.materials[i].classificationState==nil || state.materials[i].classificationLocked==true{return state.materials[i].space}
   let m=state.materials[i],text=context ?? routingText(m)
-  var target=ensureInbox(),reason="线索不足，先保全在待归类。"
+  var target=ensureInbox(),reason=L("线索不足，先保全在待归类。","Saved for review. More context is needed.")
   if m.kind=="note",m.file != nil {
    let origin=PersonalNotes.provenance(m)
    state.materials[i].origin=origin
@@ -65,11 +65,11 @@ import PDFKit
   let explicit=explicitDirection(m)
   let scores=scoreDirections(explicit ?? text,title:explicit ?? m.title)
   if let best=scores.first,best.1>=2,best.1-(scores.dropFirst().first?.1 ?? 0)>=2 {
-   target=best.0.id;reason="本地依据题目、摘要或笔记中的研究线索，与「"+best.0.name+"」相符。"
+   target=best.0.id;reason=L("本地依据题目、摘要或笔记中的研究线索，与「"+best.0.name+"」相符。","Matched to “"+best.0.name+"” using the title, abstract or notes on this Mac.")
   } else if let explicit,explicit.count>=3 {
    let id="direction-"+String(hash(Data(titleKey(explicit).utf8)).prefix(12))
    if !state.spaces.contains(where:{$0.id==id}){state.spaces.append(Workspace(id:id,name:explicit,routes:publicRoutes(explicit)))}
-   target=id;reason="本人明确陈述了新的研究方向；仅建立分类，不据此冒充长期偏好。"
+   target=id;reason=L("本人明确陈述了新的研究方向；仅建立分类，不据此冒充长期偏好。","New research area explicitly named in a note. Used for classification only.")
   } else if let best=scores.first,best.1>=2 {
    reason="同时出现多个现有方向的信号，暂不替你选边。"
   } else {
@@ -119,8 +119,8 @@ import PDFKit
    let index=object["abstract_inverted_index"] as? [String:[Int]] ?? [:]
    let abstract=index.flatMap{word,positions in positions.map{($0,word)}}.sorted{$0.0<$1.0}.map(\.1).joined(separator:" ")
    state.materials[i].title=title;state.materials[i].locator="OpenAlex 以作品标识精确核对的公开题录（原始链接已保全）";save()
-   routeMaterial(id,context:title+"\n"+abstract);notice="已核对论文题目，链接已保存。";scheduleAnalysis()
-  }catch{if let i=state.materials.firstIndex(where:{$0.id==id}){state.materials[i].classificationReason="链接已保全，公开题录暂不可用；仍留待归类。";lastLinkFailure=id;notice="链接已保存，暂时查不到论文题目。";save()}}
+   routeMaterial(id,context:title+"\n"+abstract);notice=L("已核对论文题目，链接已保存。","Paper title verified. Link saved.");scheduleAnalysis()
+  }catch{if let i=state.materials.firstIndex(where:{$0.id==id}){state.materials[i].classificationReason=L("链接已保全，公开题录暂不可用；仍留待归类。","Link saved. Metadata unavailable. Awaiting classification.");lastLinkFailure=id;notice=L("链接已保存，暂时查不到论文题目。","Link saved. Couldn’t verify the paper title.");save()}}
  }
 }
 
@@ -140,7 +140,7 @@ struct ResearchJournal:Codable,Identifiable {var id:String;var space:String;var 
   // One search can present several papers. Keep its first entry's legacy ID.
   let first=adjustment.isEmpty && !history.contains(where:{$0.id==run.id || $0.selection?.runID==run.id})
   let recent=leadingQuestions(run.space).map(\.topic)
-  let topic=recent.first ?? run.queries.first ?? "研究进展"
+  let topic=recent.first ?? run.queries.first ?? L("研究进展","Research progress")
   let question=run.intent.isEmpty ? topic:run.intent
   var sources=[JournalSource](),summary="本轮没有匹配结果。"
   var disposition="待探索"
@@ -157,13 +157,13 @@ struct ResearchJournal:Codable,Identifiable {var id:String;var space:String;var 
   }
   if state.journals==nil{state.journals=[]}
   let lasting=state.durable.filter{$0.space==run.space && $0.status=="active"}.map(\.topic)
-  let limits=chosen.gate.hasPrefix("unknown") ? "还没核实这篇是否满足你的硬条件，暂列为备选。":chosen.semanticProfile?.limits ?? ""
+  let limits=chosen.gate.hasPrefix("unknown") ? L("还没核实这篇是否满足你的硬条件，暂列为备选。","I haven’t verified all the required criteria. This is an alternative."):chosen.semanticProfile?.limits ?? ""
   var comparison=""
   if let other=run.papers.first(where:{$0.id != chosen.id && PaperAPI.recommendable($0) && (run.required.isEmpty || $0.gate.prefix(4)==chosen.gate.prefix(4))}),
      chosen.score>other.score,let a=chosen.short,let b=other.short,let c=chosen.long,let d=other.long {
    let near=run.alpha*(a-b),far=(1-run.alpha)*(c-d)
-   let why=near>0 && far>0 ? "它在当前问题和长期方向上都更贴近你。":near>far ? "它更贴近你眼下的问题，这一点在本轮排序里占了上风。":"它更贴近你长期关注的方向，这一点让它排到了前面。"
-   comparison="与《"+other.title+"》相比，"+why
+   let why=near>0 && far>0 ? L("它在当前问题和长期方向上都更贴近你。","it fits both your current question and your long-term interests more closely."):near>far ? L("它更贴近你眼下的问题，这一点在本轮排序里占了上风。","a closer match to your current question put this paper ahead."):L("它更贴近你长期关注的方向，这一点让它排到了前面。","a closer match to your long-term interests put this paper ahead.")
+   comparison=L("与《","Compared with “")+other.title+L("》相比，","”, ")+why
   }
   let snapshot=SelectionRecord(runID:run.id,paperID:chosen.id,recent:recent,lasting:lasting,count:run.papers.count,alpha:run.alpha,short:chosen.short,long:chosen.long,coverage:chosen.coverage,limits:limits,adjustment:adjustment,comparison:comparison)
   state.journals?.append(ResearchJournal(id:first ? run.id:UUID().uuidString,space:run.space,date:first ? run.date:Date(),question:question,summary:summary,sources:sources,disposition:automatic ? "主动推荐":disposition,selection:snapshot))
@@ -182,25 +182,25 @@ func concise(_ text:String,limit:Int=180)->String {
  func receive(_ material:Material){receiveBatch([material])}
  func receiveBatch(_ materials:[Material],duplicates:Int=0,failures:Int=0){
   if materials.count==1,let m=materials.first,m.kind=="link",duplicates==0,failures==0 {
-   notice="链接已保存。"
+   notice=L("链接已保存。","Link saved.")
    if m.work?.hasPrefix("doi:") != true && m.work?.hasPrefix("arxiv:") != true && publicOpenAlexID(m.original)==nil {
-    notice="链接已保存到本机，普通网页不会自动读取正文。"
+    notice=L("链接已保存到本机，普通网页不会自动读取正文。","Link saved locally. Paper-Aid won’t read the webpage automatically.")
    }
    return
   }
   let unreadable=materials.filter{$0.original.isEmpty}.count
   var parts=[String]()
-  if !materials.isEmpty {parts.append("已保存 \(materials.count) 份原件")}
-  if duplicates>0 {parts.append("\(duplicates) 份重复，未再添加")}
-  if unreadable>0 {parts.append("\(unreadable) 份读不到正文，请换用可复制文字的文件")}
-  if failures>0 {parts.append("\(failures) 份未能打开，请检查文件和权限再试")}
-  notice=parts.joined(separator:"，")
+  if !materials.isEmpty {parts.append(L("已保存 \(materials.count) 份原件","Originals saved · \(materials.count)"))}
+  if duplicates>0 {parts.append(L("\(duplicates) 份重复，未再添加","Duplicates skipped · \(duplicates)"))}
+  if unreadable>0 {parts.append(L("\(unreadable) 份读不到正文，请换用可复制文字的文件","No text found in \(unreadable) files. Try files with selectable text."))}
+  if failures>0 {parts.append(L("\(failures) 份未能打开，请检查文件和权限再试","Failed to open \(failures) files. Check files and permissions."))}
+  notice=parts.joined(separator:L("，"," · "))
  }
- func importFailure(_ error:Error){notice="文件没能打开。请检查权限或换用 PDF、Word、Markdown、TXT 等文件。"}
+ func importFailure(_ error:Error){notice=L("文件没能打开。请检查权限或换用 PDF、Word、Markdown、TXT 等文件。","Couldn’t open the file. Check permissions or try PDF, Word, Markdown or plain text.")}
  func recommendationText(_ c:Candidate,in s:String,intent:String="",proactive:Bool=false)->String {
   if c.explanationVersion==ReaderNote.version,let note=c.chatSummary {return note}
-  if ReaderNote.sources(c).isEmpty {return "目前只有题录，缺少能核对的原文。"}
-  return "可以查看论文来源，或请 DeepSeek 结合研究问题说明选文理由。"
+  if ReaderNote.sources(c).isEmpty {return L("目前只有题录，缺少能核对的原文。","Only citation details are available. There is no passage to check yet.")}
+  return L("可以查看论文来源，或请 DeepSeek 结合研究问题说明选文理由。","View the source or ask DeepSeek how this paper relates to your research.")
  }
 }
 
