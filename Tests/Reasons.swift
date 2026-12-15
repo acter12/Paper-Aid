@@ -23,11 +23,13 @@ final class TestAPI:URLProtocol {
         }
         let body=try! JSONSerialization.jsonObject(with:bytes) as! [String:Any]
         let messages=body["messages"] as! [[String:String]]
+        let english=AppLanguage.current.english
+        precondition(messages.first!["content"]!.contains("natural English")==english)
         let value=messages.last!["content"]!
         let data=try! JSONSerialization.jsonObject(with:Data(value.utf8)) as! [String:Any]
         precondition(!value.contains("DO_NOT_SHARE"))
         if data["records"] != nil || data["question"] != nil {
-            let obj=data["records"] == nil ? ["answer":"这两项分开看，能从后半段找出差异。","observation":"我现在用两组独立评分比较长对话的人格和准确率"] : ["text":"你在用两组独立评分，想分清长对话里人格的变化和答题准确率的变化。"]
+            let obj=english ? (data["records"] == nil ? ["answer":"Compare persona and accuracy separately."] : ["text":"You are comparing persona ratings and task accuracy."]) : data["records"] == nil ? ["answer":"这两项分开看，能从后半段找出差异。","observation":"我现在用两组独立评分比较长对话的人格和准确率"] : ["text":"你在用两组独立评分，想分清长对话里人格的变化和答题准确率的变化。"]
             let content=String(decoding:try! JSONSerialization.data(withJSONObject:obj),as:UTF8.self)
             let result=try! JSONSerialization.data(withJSONObject:["choices":[["message":["content":content]]]])
             client?.urlProtocol(self,didReceive:HTTPURLResponse(url:request.url!,statusCode:200,httpVersion:nil,headerFields:nil)!,cacheStoragePolicy:.notAllowed)
@@ -37,8 +39,8 @@ final class TestAPI:URLProtocol {
         Self.calls+=1;Self.seen.append(data)
         let mode=Self.mode
         let first=value.contains(questionA)
-        let phrases=first ? answerA:answerB
-        let words=first ? ["像角色","做对任务"]:["哪一层","改写"]
+        let phrases=english ? ["Persona scores rose on the same prompts where accuracy fell.","Have one group score persona and another score task accuracy."] : first ? answerA:answerB
+        let words=english ? ["persona","accuracy"] : first ? ["像角色","做对任务"]:["哪一层","改写"]
         var out=(0..<2).map{["source":0,"text":phrases[$0],"focus":words[$0]] as [String:Any]}
         if mode=="badref" {out[0]["source"]=9}
         if mode=="generic" {out[0]["text"]="这篇很有启发，值得一读。"}
@@ -54,6 +56,7 @@ final class TestAPI:URLProtocol {
 }
 @main struct Probe {
  @MainActor static func main() async throws {
+    UserDefaults.standard.set("zh", forKey: AppLanguage.key)
     setbuf(stdout,nil);_=NSApplication.shared
     precondition(URLProtocol.registerClass(TestAPI.self))
     let db=LibraryStore()
@@ -195,6 +198,22 @@ final class TestAPI:URLProtocol {
     print("MOCK overview",overview)
     precondition(overview.contains("想分清") && !overview.contains("DO_NOT_SHARE"))
     print("PASS direct priority, grounded chat memory and overview in WKWebView")
+    let previousSignature=db.overviewSignature()
+    db.language = .en
+    precondition(previousSignature != db.overviewSignature())
+    db.refreshOverview()
+    await db.overviewTask?.value
+    precondition(db.overviewText().contains("You are comparing"))
+    _=try await web.evaluateJavaScript("go('home');true")
+    select("How can I separate persona from accuracy?",first)
+    db.refreshPick()
+    try await waitNote()
+    precondition(db.currentRun?.pick?.chatSummary?.contains("Persona scores rose")==true)
+    let entry=try await web.evaluateJavaScript("document.querySelector('.top-paper').innerText") as! String
+    precondition(entry.contains("See evidence") && entry.contains("Persona scores rose"))
+    await db.converse("Why did you recommend this paper?")
+    precondition(db.state.chats.last?.text=="Compare persona and accuracy separately.")
+    print("PASS English prompts, overview, evidence, follow-up and explanation (mock service)")
     exit(0)
  }
 }

@@ -2,7 +2,8 @@ import AppKit
 import WebKit
 @main struct Probe {
  @MainActor static func main() async throws {
-  setbuf(stdout,nil);_=NSApplication.shared
+  UserDefaults.standard.set("zh", forKey: AppLanguage.key)
+    setbuf(stdout,nil);_=NSApplication.shared
   let root=URL(fileURLWithPath:CommandLine.arguments[1]), dir=URL(fileURLWithPath:CommandLine.arguments[2])
   precondition(URLProtocol.registerClass(Mock.self))
   let db=LibraryStore(root:root)
@@ -33,6 +34,29 @@ import WebKit
   """
   for (x,y) in sizes {web.setFrameSize(NSSize(width:x,height:y));try await test("empty",dims)}
   web.setFrameSize(NSSize(width:850,height:620))
+  try await test("start draft","type('API 原文');return true")
+  db.language = .en
+  precondition(AppLanguage.current == .en && LibraryStore(root:root).language == .en)
+  try await test("English UI",#"""
+   if(document.documentElement.lang!=='en'||q('#draft').value!=='API 原文')throw Error('switch lost draft');
+   type('');
+   for(const page of ['home','shelf','memory','loop','home']){
+    go(page);
+    if(/[\u4e00-\u9fff]/.test(document.body.innerText)||document.body.scrollWidth>innerWidth)throw Error(page+' '+document.body.innerText);
+   }
+   a('example').click();
+   if(q('#draft').value.trim()!=='Find papers on')throw Error('starter');
+   type('A study of retrieval');q('#discover').click();
+   if(!q('#modal').open||!q('#modal').innerText.includes('Start search'))throw Error('confirmation');
+   q('#modal').close();return document.body.innerText;
+   """#)
+  for (x,y) in sizes {web.setFrameSize(NSSize(width:x,height:y));try await test("English layout",dims)}
+  web.setFrameSize(NSSize(width:850,height:620))
+  await db.converse("Why did you recommend this paper?")
+  precondition(db.notice.contains("Chat requires") && db.state.chats.isEmpty && Mock.count==0)
+  db.language = .zh
+  db.notice=""
+  try await test("switch back","if(q('#draft').value!=='A study of retrieval'||q('#send').innerText!=='发送')throw Error('draft lost');type('');return true")
   try await test("no-key", "type('保留原草稿');q('#send').click();return q('#draft').value")
   try await Task.sleep(for:.milliseconds(500))
   precondition(settingsCount==1 && db.state.chats.isEmpty && Mock.count==0)
@@ -130,6 +154,8 @@ import WebKit
   try await test("save recovered","return JSON.stringify([q('#draft').value,q('#send').disabled])")
   db.loadFailed=true
   try await test("loadFailed","return JSON.stringify([q('main').innerText,q('#draft')===null])")
+  db.language = .en
+  try await test("English recovery","if(!q('main').innerText.includes('Show library in Finder'))throw Error('missing recovery');return true")
   exit(0)
  }
 }
