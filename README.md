@@ -1,32 +1,41 @@
 # Paper-Aid
 
-**读到一篇新论文，它能帮我把手头的研究往前推哪一步？**
+**English** · [简体中文](README.zh-CN.md)
 
-Paper-Aid 是一款中文界面的 macOS 研究助手。选一个研究文件夹，平时照常写笔记、聊进展。它会从中整理研究线索，找出值得读的论文，解释作者做了什么、为什么与你的问题有关，并把判断连回原文。
+**Which part of this paper could help with my next experiment?**
 
-[English overview](#english-overview) · [构建](#从源码运行) · [隐私](#资料和联网) · [GPLv3](LICENSE)
+Paper-Aid is a research companion for Apple Silicon Macs. Choose a folder of papers and notes, or start with a question. Paper-Aid looks for relevant work, explains how it connects to your research and keeps the original passages beside the recommendation.
 
-![Paper-Aid 1.3 的 macOS 首页，使用空白资料库](Docs/home.png)
+[Build on macOS](#build-on-macos) · [Language settings](#language-settings) · [Privacy](#what-leaves-your-mac) · [GPLv3](LICENSE)
 
-## 同一篇论文，两种读法
+![Paper-Aid with an empty library, showing the English home screen, folder controls and chat](Docs/home-en.png)
 
-假设一篇论文报告说，同一批回答的风格评分提高了，任务正确率却下降了。
+## One paper, two different questions
 
-- 你在想「怎么把风格和答对任务分开测？」这篇文章的价值在于两个结果走向相反。把同一批回答交给两组人，一组只评风格，另一组按标准答案判对错，就能看清哪种表现发生了变化。
-- 你在想「改写提示后，该换到哪一层干预？」这条结果没有比较模型层，无法直接选层。可以对原句和改写句逐层比较，在相同强度和评分规则下看最佳位置是否移动。
+Imagine a paper reports that, on the same prompts, a model sounded more like its assigned character while getting fewer tasks right.
 
-这是仓库里的**合成测试情境**。真实推荐会根据选中的论文和已授权的研究上下文生成，页面保留可核对的摘要或页段。
+**“How can I measure character consistency separately from accuracy?”** The two scores moved in opposite directions. A single overall score could hide that trade-off. Give the same responses to two groups of reviewers. Ask one group to rate the character and the other to check answers against a reference.
 
-## 工作方式
+**“Should I intervene at a different layer after rewriting the prompt?”** Those results say nothing about which layer to choose. To find out whether the best layer shifts, compare the original and rewritten prompts across layers while keeping intervention strength and scoring fixed.
 
-1. **整理资料**。扫描所选目录，保留原件。研究记忆先展示整体理解，再列出近期问题、长期方向和出处。资料里的作者观点不能直接归给用户。
-2. **发现论文**。本地 Qwen 规划检索词、初筛候选，公开索引提供题录。启用 DeepSeek 后还可做内容归类、语义审阅和证据核对。
-3. **比较相关性**。多语言 E5 分别编码研究线索和论文内容，以归一化向量点积计算近期、长期相关性。两类信号都有时按权重合成。优先考虑有证据的直接参考，再考虑可迁移方法。
-4. **讲清联系**。只为选中的论文生成个性化推荐理由。DeepSeek 失败时保留排序和证据，可重试。点击“下载 PDF”才会向界面所示目录写入文件。仅已选目录里识别出的论文按已读处理。
+This example comes from a synthetic [test case](Tests/Reasons.swift). For a real recommendation, open **See evidence** to check the source and judge the explanation for yourself.
 
-## 从源码运行
+## How it works
 
-适用环境为 Apple Silicon、macOS 15 或更高版本、Xcode 或 Command Line Tools。完整构建使用系统开发工具提供的 arm64 Python 3.9 和 pip。模型、依赖和构建副本需要数 GB 空间。
+1. **Build context.** Paper-Aid keeps your originals in place. Memory connects recent questions with longer-term research interests and links them to sources. A paper in a folder counts as read. Its authors’ conclusions are kept separate from your own views.
+2. **Find papers.** Local Qwen helps plan queries and shortlist candidates from public indexes. With your permission, DeepSeek can classify materials and check evidence.
+3. **Rank candidates.** Multilingual E5 embeds your research context and each paper separately. Normalized dot products measure the match to recent and long-term interests. Paper-Aid combines the available scores and favors direct evidence before suggesting transferable methods.
+4. **Explain the pick.** DeepSeek writes a personalized explanation for the selected paper. If it fails, the ranking and evidence stay available for a retry. Use **Download PDF** to save a copy to the folder shown in the app.
+
+## Language settings
+
+Click the gear at the top left or press **⌘,** and open **Settings → Language**. Choose **System default**, **简体中文** or **English**. The default is Chinese for Chinese-language systems and English otherwise. Your choice takes effect immediately and persists across launches.
+
+New answers, paper explanations and research overviews use the selected language. Existing chats, quotes and original files stay in their original language. Switching languages does not send your library to a translation service.
+
+## Build on macOS
+
+Use an Apple Silicon Mac running macOS 15 or later with Xcode or Command Line Tools. A full build uses arm64 Python 3.9 and pip from the macOS developer tools. Allow several GB for the models, dependencies and build copies.
 
 ```sh
 git clone https://github.com/acter12/Paper-Aid.git
@@ -36,35 +45,29 @@ zsh build.sh
 open "$(cat build/latest.txt)"
 ```
 
-- 首次准备资源会从 Hugging Face、GitHub Releases 和 PyPI 下载依赖。大文件缓存在 build/downloads 中，脚本校验模型和推理程序的 SHA-256。详见 [模型与依赖](Docs/models.md)。
-- 只想浏览界面时可跳过第一条模型准备命令。缺少 E5 时使用系统或本地词项编码，缺少 Qwen 时不执行本地模型规划和初筛。完整体验建议安装两者。
-- 构建脚本在 build 下生成新的临时签名应用，不覆盖已安装版本。源码构建的 E5 使用本机 Python，移动到另一台电脑前需重新检查依赖。
-- 在左上角设置中填写自己的 DeepSeek API Key 后即可问答。没有离线问答。未配置时仍可本地整理和使用公开检索。
+- The setup script downloads dependencies from Hugging Face, GitHub Releases and PyPI. It caches large files in `build/downloads` and checks the model and inference runtime hashes. See [Models and dependencies](Docs/models.md).
+- For a quick UI preview, skip `zsh Tools/models.sh`. Without E5, matching falls back to system or local term encoders. Without Qwen, local query planning and shortlisting are unavailable.
+- The build script creates an ad hoc signed app under `build/`. It leaves installed copies alone. The source build uses the local Python installation for E5. Check dependencies again before moving it to another Mac.
+- Add your own **DeepSeek API key** in Settings for chat and personalized explanations. There is no offline chat. Local organization and public search remain available without a key.
 
-## 资料和联网
+## What leaves your Mac
 
-应用默认使用 `~/Library/Application Support/Paper-Aid`，与同名发行版共用数据。首次试用建议选一个只包含样例的文件夹。
+The app uses `~/Library/Application Support/Paper-Aid` by default. Source builds and installed copies share this library. Start with a folder of sample documents.
 
-| 操作 | 数据范围 |
+| Action | Data involved |
 | --- | --- |
-| 整理文件、向量计算 | 在本机保存原件副本、研究记录、缓存与向量计算所需内容 |
-| 搜索和下载 | 向 OpenAlex、arXiv、Crossref 等公开服务提交检索词或论文标识，可能从论文来源缓存 PDF |
-| 启用 DeepSeek | 允许分析的文件名、内容片段、研究记忆、相关对话及论文证据可能发送到该服务，用量由自己的账户承担 |
+| Indexing and ranking | Local copies, research records, caches and embeddings stay on your Mac during local processing. |
+| Public search and downloads | Search terms or paper identifiers go to services such as OpenAlex, arXiv and Crossref. Paper-Aid may cache PDFs from their sources. |
+| Enabling DeepSeek | File names and excerpts you allow, research memory, relevant chats and paper evidence may go to DeepSeek. Usage is billed to your own account. |
 
-密钥通过 macOS 钥匙串保存。使用涉及敏感信息或未发表成果的材料前，请确认自己有权使用相应服务。取消选择目录会停止扫描，已有资料和记忆仍留在本机。模型解读可能出错，请核对原文。
+Your API key is stored in macOS Keychain. Check permissions before using confidential or unpublished work. Deselecting a folder stops scanning and retains existing materials and memory on your Mac. Model explanations can be wrong. Check the original passages before relying on them.
 
-## 开发与测试
+## Development
 
-```sh
-zsh test.sh
-```
+Run `zsh test.sh` from a logged-in macOS desktop session. The suites use isolated libraries, synthetic PDFs and mock HTTP responses. They exercise language switching, drafts, navigation, evidence links, retries, downloads and research memory. They do not require a live key or evaluate live model quality.
 
-测试在登录的 macOS 桌面会话中运行。它使用临时资料库、合成 PDF 和模拟 HTTP 回复，覆盖界面导航、草稿、推荐理由、原文绑定、失败重试、切换论文、下载和研究记忆。无需真实密钥。测试通过不代表已经验证在线服务或模型回答质量。
+The [Swift sources](Sources) host the interface in [WebKit](Sources/Web). [Tools](Tools) contains model setup and the local embedding helper. When [reporting an issue](https://github.com/acter12/Paper-Aid/issues), use synthetic examples and remove private documents, keys and local paths.
 
-SwiftUI 和 WebKit 入口在 [Sources](Sources)，网页界面在 [Sources/Web](Sources/Web)，模型准备与本地向量编码在 [Tools](Tools)。欢迎通过 [Issues](https://github.com/acter12/Paper-Aid/issues) 反馈问题，请用合成样例复现，提交前移除私人材料、密钥和本地路径。
+## License
 
-## English overview
-
-Paper-Aid is a Chinese-language macOS research companion. It connects papers to the questions you are working on and keeps the supporting passages close at hand. Local multilingual E5 ranks papers against short- and long-term interests. Qwen helps plan searches and shortlist candidates. Chat and personalized explanations require your own DeepSeek API key. Public searches and optional cloud analysis send data to external services.
-
-This repository contains the macOS 1.3 source and tests. The application code is licensed under [GNU GPL version 3 only](LICENSE) (SPDX identifier `GPL-3.0-only`). Model weights and third-party runtimes are obtained separately and retain their respective licenses.
+The macOS 1.3.1 application code is licensed under [GNU GPL version 3 only](LICENSE) (`GPL-3.0-only`). Model weights and third-party runtimes are distributed separately under their own licenses.
